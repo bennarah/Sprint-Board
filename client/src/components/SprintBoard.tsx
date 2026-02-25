@@ -5,6 +5,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  useDroppable,
   type DragStartEvent,
   type DragEndEvent,
   type DragOverEvent,
@@ -12,8 +13,8 @@ import {
 import {
   SortableContext,
   verticalListSortingStrategy,
+  useSortable,
 } from "@dnd-kit/sortable";
-import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type Task } from "@/lib/firestore";
 import { Button } from "@/components/ui/button";
@@ -49,12 +50,18 @@ interface SprintBoardProps {
   onAddTask: (status: Task["status"]) => void;
 }
 
-export function SprintBoard({ tasks, onStatusChange, onEditTask, onDeleteTask, onAddTask }: SprintBoardProps) {
+export function SprintBoard({
+  tasks,
+  onStatusChange,
+  onEditTask,
+  onDeleteTask,
+  onAddTask,
+}: SprintBoardProps) {
   const [activeTask, setActiveTask] = useState<Task | null>(null);
-  const [overId, setOverId] = useState<string | null>(null);
+  const [overColId, setOverColId] = useState<string | null>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
   );
 
   const tasksByColumn = (colId: Task["status"]) =>
@@ -66,26 +73,40 @@ export function SprintBoard({ tasks, onStatusChange, onEditTask, onDeleteTask, o
   };
 
   const handleDragOver = ({ over }: DragOverEvent) => {
-    setOverId(over ? String(over.id) : null);
+    if (!over) {
+      setOverColId(null);
+      return;
+    }
+    const overId = String(over.id);
+    const isCol = COLUMNS.some((c) => c.id === overId);
+    if (isCol) {
+      setOverColId(overId);
+    } else {
+      const overTask = tasks.find((t) => t.id === overId);
+      setOverColId(overTask?.status ?? null);
+    }
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveTask(null);
-    setOverId(null);
+    setOverColId(null);
     if (!over) return;
+
     const taskId = String(active.id);
     const overId = String(over.id);
 
-    // Determine target column
-    const targetCol = COLUMNS.find((c) => c.id === overId);
-    if (targetCol) {
-      onStatusChange(taskId, targetCol.id);
+    const isCol = COLUMNS.some((c) => c.id === overId);
+    if (isCol) {
+      onStatusChange(taskId, overId as Task["status"]);
       return;
     }
-    // Over another task — use that task's column
+
     const overTask = tasks.find((t) => t.id === overId);
-    if (overTask && overTask.status !== tasks.find((t) => t.id === taskId)?.status) {
-      onStatusChange(taskId, overTask.status);
+    if (overTask) {
+      const draggedTask = tasks.find((t) => t.id === taskId);
+      if (draggedTask && overTask.status !== draggedTask.status) {
+        onStatusChange(taskId, overTask.status);
+      }
     }
   };
 
@@ -104,7 +125,7 @@ export function SprintBoard({ tasks, onStatusChange, onEditTask, onDeleteTask, o
               key={col.id}
               column={col}
               tasks={colTasks}
-              isOver={overId === col.id}
+              isOver={overColId === col.id}
               onEditTask={onEditTask}
               onDeleteTask={onDeleteTask}
               onAddTask={onAddTask}
@@ -142,13 +163,16 @@ function BoardColumn({
   onDeleteTask: (id: string) => void;
   onAddTask: (status: Task["status"]) => void;
 }) {
+  const { setNodeRef } = useDroppable({ id: column.id });
   const totalPoints = tasks.reduce((s, t) => s + (t.points || 0), 0);
 
   return (
     <div
-      id={column.id}
+      ref={setNodeRef}
       data-testid={`column-${column.id}`}
-      className={`flex flex-col rounded-lg border transition-colors ${isOver ? "border-primary/50 bg-primary/5" : "border-border bg-card/50"}`}
+      className={`flex flex-col rounded-lg border transition-colors ${
+        isOver ? "border-primary/50 bg-primary/5" : "border-border bg-card/50"
+      }`}
     >
       <div className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-t-lg ${column.headerBg}`}>
         <div className="flex items-center gap-2">
@@ -211,7 +235,12 @@ function SortableTaskCard({
 
   return (
     <div ref={setNodeRef} style={style}>
-      <TaskCard task={task} onEdit={onEdit} onDelete={onDelete} dragHandleProps={{ ...attributes, ...listeners }} />
+      <TaskCard
+        task={task}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        dragHandleProps={{ ...attributes, ...listeners }}
+      />
     </div>
   );
 }
@@ -232,7 +261,9 @@ function TaskCard({
   return (
     <Card
       data-testid={`card-task-${task.id}`}
-      className={`flex flex-col gap-2 p-3 cursor-default select-none ${isOverlay ? "shadow-lg rotate-1" : ""}`}
+      className={`flex flex-col gap-2 p-3 cursor-default select-none ${
+        isOverlay ? "shadow-lg rotate-1 scale-105" : ""
+      }`}
     >
       <div className="flex items-start gap-1.5">
         <button
@@ -246,7 +277,12 @@ function TaskCard({
         {!isOverlay && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6 flex-shrink-0 -mr-1 -mt-0.5" data-testid={`button-task-menu-${task.id}`}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 flex-shrink-0 -mr-1 -mt-0.5"
+                data-testid={`button-task-menu-${task.id}`}
+              >
                 <MoreVertical className="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -256,7 +292,10 @@ function TaskCard({
                 Edit
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => onDelete(task.id)}>
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
+                onClick={() => onDelete(task.id)}
+              >
                 <Trash2 className="h-3.5 w-3.5 mr-2" />
                 Delete
               </DropdownMenuItem>
